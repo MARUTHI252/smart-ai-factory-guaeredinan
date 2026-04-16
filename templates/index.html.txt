@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Guardian v32</title>
+
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;600;900&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+
+<style>
+:root { --bg:#010409; --panel:#0d1117; --accent:#00f2ff; --border:rgba(255,255,255,0.08); }
+body { margin:0; background:var(--bg); color:#e6edf3; font-family:Outfit; overflow:hidden; }
+
+#auth-gate {
+    position:fixed; inset:0;
+    display:flex; align-items:center; justify-content:center;
+    background:var(--bg);
+    z-index:999;
+}
+
+.auth-card {
+    width:320px;
+    padding:40px;
+    background:var(--panel);
+    border:1px solid var(--border);
+    border-radius:20px;
+    text-align:center;
+}
+
+nav {
+    height:60px;
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+    padding:0 20px;
+    border-bottom:1px solid var(--border);
+}
+
+.main-grid {
+    display:grid;
+    grid-template-columns:280px 1fr 320px;
+    height:calc(100vh - 60px);
+}
+
+.panel { padding:20px; overflow:auto; background:var(--panel); }
+
+.m-node {
+    padding:10px;
+    margin-bottom:8px;
+    border:1px solid transparent;
+    cursor:pointer;
+    background:rgba(255,255,255,0.03);
+}
+
+.m-node.active { border-color:var(--accent); }
+
+button {
+    background:var(--accent);
+    border:none;
+    padding:10px;
+    font-weight:900;
+    cursor:pointer;
+}
+
+input {
+    width:100%;
+    padding:10px;
+    margin-bottom:10px;
+    background:#000;
+    border:1px solid #333;
+    color:#fff;
+}
+
+.risk-meter { height:8px; background:#222; }
+.risk-fill { height:100%; width:0%; }
+</style>
+</head>
+
+<body>
+
+<div id="auth-gate">
+    <div class="auth-card">
+        <h2 style="color:var(--accent)">GUARDIAN</h2>
+        <input id="u-in" placeholder="OPERATOR ID">
+        <button type="button" onclick="handleAuth()" style="width:100%">LOGIN</button>
+    </div>
+</div>
+
+<nav>
+    <div style="color:var(--accent)">GUARDIAN v32</div>
+    <div id="user-display">OFFLINE</div>
+    <button type="button" onclick="logout()">Logout</button>
+</nav>
+
+<div class="main-grid">
+
+<!-- LEFT -->
+<div class="panel">
+    <h3>Inventory</h3>
+
+    <div id="node-list"></div>
+
+    <button type="button" onclick="document.getElementById('csv-file').click()">
+        SYNC DATASET
+    </button>
+
+    <input type="file" id="csv-file" style="display:none" onchange="uploadCSV(this)">
+</div>
+
+<!-- CENTER -->
+<div class="panel">
+    <h2 id="status">AWAITING LINK</h2>
+    <h1 id="risk-display">00%</h1>
+
+    <div class="risk-meter">
+        <div id="risk-bar" class="risk-fill"></div>
+    </div>
+
+    <div id="t-v"></div>
+    <div id="p-v"></div>
+    <div id="h-v"></div>
+    <div id="r-v"></div>
+</div>
+
+<!-- RIGHT -->
+<div class="panel">
+    <div id="chat"></div>
+
+    <input id="cin" placeholder="Ask AI..." onkeypress="if(event.key==='Enter') sendAI()">
+    <button type="button" onclick="sendAI()">Send</button>
+</div>
+
+</div>
+
+<script>
+
+window.onload = function () {
+    if (localStorage.getItem("guardian_logged_in") === "true") {
+        document.getElementById("auth-gate").style.display = "none";
+        document.getElementById("user-display").innerText =
+            localStorage.getItem("operator_id");
+        loadNodes();
+    }
+};
+
+async function handleAuth() {
+    const u = document.getElementById("u-in").value;
+    if (!u) return alert("Enter ID");
+
+    await fetch("/api/auth/login", {
+        method: "POST",
+        headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({username:u})
+    });
+
+    localStorage.setItem("guardian_logged_in","true");
+    localStorage.setItem("operator_id",u.toUpperCase());
+
+    document.getElementById("auth-gate").style.display="none";
+    document.getElementById("user-display").innerText=u.toUpperCase();
+
+    loadNodes();
+}
+
+function logout(){
+    localStorage.clear();
+    location.reload();
+}
+
+async function uploadCSV(input){
+    const fd = new FormData();
+    fd.append("file", input.files[0]);
+
+    await fetch("/api/upload",{method:"POST", body:fd});
+    loadNodes();
+}
+
+async function loadNodes(){
+    const res = await fetch("/api/machines");
+    const data = await res.json();
+
+    const list = document.getElementById("node-list");
+    const machines = data.machines || [];
+
+    list.innerHTML = machines.map(m =>
+        `<div class="m-node" onclick="initScan('${m.id}',this)">
+            ${m.name}<br><small>${m.id}</small>
+        </div>`
+    ).join("");
+}
+
+async function initScan(id, el){
+
+    document.querySelectorAll(".m-node").forEach(x=>x.classList.remove("active"));
+    el.classList.add("active");
+
+    const res = await fetch("/api/scan",{
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({id})
+    });
+
+    const d = await res.json();
+
+    document.getElementById("risk-display").innerText=d.risk+"%";
+    document.getElementById("risk-bar").style.width=d.risk+"%";
+    document.getElementById("status").innerText=d.cfg.status;
+
+    document.getElementById("t-v").innerText="Temp: "+d.live.temp;
+    document.getElementById("p-v").innerText="Pressure: "+d.live.press;
+    document.getElementById("h-v").innerText="Humidity: "+d.live.hum;
+    document.getElementById("r-v").innerText="RPM: "+d.live.rpm;
+}
+
+async function sendAI(){
+    const i=document.getElementById("cin");
+    const chat=document.getElementById("chat");
+
+    if(!i.value) return;
+
+    chat.innerHTML += `<p>You: ${i.value}</p>`;
+
+    const res = await fetch("/api/chat",{
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({msg:i.value})
+    });
+
+    const d = await res.json();
+    chat.innerHTML += `<p style="color:cyan">AI: ${d.resp}</p>`;
+
+    i.value="";
+}
+
+</script>
+</body>
+</html>
